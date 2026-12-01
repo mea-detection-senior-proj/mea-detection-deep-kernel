@@ -7,9 +7,38 @@ The structural migration does not complete the five-method Phase 1 benchmark.
 
 ## Run from the repository root
 
-Install dependencies with `python -m pip install -r requirements.txt`.
-Use your Python environment; on Windows this checkout uses
-`.\.venv\Scripts\python.exe` in place of `python`.
+### Python environment
+
+Create and activate a virtual environment from the repository root. On Windows
+PowerShell, if `python3` is available:
+
+```powershell
+python3 --version
+python3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+After activation, `python` refers to the virtual environment, so the existing
+commands below work without changes. Check the selected interpreter with
+`python -c "import sys; print(sys.executable)"`. Alternatively, without activation,
+use `.\.venv\Scripts\python.exe` in place of `python` for installation and runs.
+
+To use `python3` directly without a virtual environment, install dependencies
+into that same interpreter and replace `python` with `python3` in the commands:
+
+```powershell
+python3 -m pip install -r requirements.txt
+python3 -m mea_detection run --config configs/experiments/deep_pure.json --dry-run
+```
+
+If you see `ModuleNotFoundError: No module named 'numpy'`, install the
+requirements using the interpreter that runs the project, as shown above.
+`python3` selects a Python 3 interpreter available on your PATH; compatibility
+also depends on the installed Python version and dependency versions.
+
+### Experiment commands
+
 Provision an encoder locally under `artifacts/models/bge-small-en-v1.5`, or supply
 another local folder with `--embedding-model`. Remote encoders require a pinned
 40-character commit in `embedding_revision`.
@@ -77,7 +106,7 @@ target FPR from measured FPR. See [scientific decisions](docs/adr/0001-query-eff
 and [baseline preservation and known edge differences](docs/adr/0002-preserve-upstream-fixed-kernel-baselines.md).
 Learned-bandwidth RBF and the MLP classifier remain subsequent work.
 
-## Original implementation and evidence
+## References and original implementation
 
 This repository began with the official implementation of
 **An Embarrassingly Simple Detector for Model Extraction Attacks in Large Language Model API Traffic**.
@@ -98,6 +127,21 @@ archived commands are not maintained as active entry points.
   archivePrefix={arXiv},
   primaryClass={cs.CR},
   url={https://arxiv.org/abs/2606.05725}
+}
+```
+
+### Deep-kernel two-sample testing
+
+The deep-kernel approach in this project is informed by
+[Learning Deep Kernels for Non-Parametric Two-Sample Tests](https://arxiv.org/abs/2002.09116).
+If you use this work in your research, please consider citing:
+
+```bibtex
+@inproceedings{liu2020learning,
+  title={Learning Deep Kernels for Non-Parametric Two-Sample Tests},
+  author={Liu, Feng and Xu, Wenkai and Lu, Jie and Zhang, Guangquan and Gretton, Arthur and Sutherland, Danica J.},
+  booktitle={ICML},
+  year={2020}
 }
 ```
 
