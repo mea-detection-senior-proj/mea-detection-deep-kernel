@@ -35,12 +35,17 @@ def evaluation_grid(sizes, window_sizes, ratios):
     return [evaluation_capacity(sizes, size, ratio) for size in window_sizes for ratio in [0, *ratios]]
 
 
-def require_evaluation_capacity(sizes, window_sizes, ratios):
-    if "holdout" in sizes:
-        available = sizes["holdout"]["benign"]
-        needed = BENIGN_HOLDOUT_MINIMUM
-        if available < needed:
-            raise ValueError(f"Insufficient shared benign holdout: {available} < {needed}")
+def require_evaluation_capacity(sizes, window_sizes, ratios, *, grouped=False):
+    if grouped or "holdout" in sizes:
+        if "holdout" in sizes:
+            available = sizes["holdout"]["benign"]
+            if available < BENIGN_HOLDOUT_MINIMUM:
+                raise ValueError(f"Insufficient shared benign holdout: {available} < {BENIGN_HOLDOUT_MINIMUM}")
+        else:
+            reference = sizes["reference"]["benign"]
+            calibration = sizes["calibration"]["benign"]
+            if min(reference, calibration) < 2 or reference + calibration < BENIGN_HOLDOUT_MINIMUM:
+                raise ValueError(f"Insufficient separate benign pools: reference={reference}, calibration={calibration}")
         if sizes["train"]["benign"] < 2:
             raise ValueError(f"Insufficient benign fit queries for bandwidth: {sizes['train']['benign']} < 2")
         return

@@ -18,7 +18,7 @@ from mea_detection.identity import code_identity
 from mea_detection.experiments.artifacts import write_csv, write_json
 from mea_detection.runtime import runtime
 from mea_detection.detection.checkpoints import save_detector
-from .protocol import GROUPED_PROTOCOL, check_capacity, evaluation_draws, partition_plans, protocol_name, protocol_settings
+from .protocol import is_grouped_protocol, check_capacity, evaluation_draws, partition_plans, protocol_name, protocol_settings
 from .protocol_io import sha256, save_draws, load_draws, verify_lock
 
 def prepare(config, output, *, encode=None, dataset_loader=load_dataset):
@@ -29,7 +29,7 @@ def prepare(config, output, *, encode=None, dataset_loader=load_dataset):
     spec, benign, attack = dataset_loader(config, ROOT)
     rows = {"benign": benign, "attack": attack}
     protocol = protocol_name(config)
-    grouped = protocol == GROUPED_PROTOCOL
+    grouped = is_grouped_protocol(protocol)
     plans = partition_plans(config, spec, benign, attack, require_fit=grouped)
     texts = sorted({r["query"] for _, parts, _, _ in plans for classes in parts.values()
                     for entries in classes.values() for r in entries})
@@ -61,6 +61,7 @@ def prepare(config, output, *, encode=None, dataset_loader=load_dataset):
             sizes = audit["sizes"]
             metadata["seeds"][str(seed)] = {"median_bandwidth": sigma, "sizes": sizes}
             if grouped:
+                metadata["seeds"][str(seed)]["group_counts"] = audit["group_counts"]
                 metadata["seeds"][str(seed)]["median_bandwidth_source"] = "train_benign"
                 metadata["seeds"][str(seed)]["evaluation_availability"] = evaluation_grid(
                     sizes, config["window_sizes"], config["attacker_ratios"])
@@ -91,7 +92,7 @@ def run_locked(config):
     if output.exists():
         raise FileExistsError(f"Refusing to overwrite run: {output}")
     lock = verify_lock(lock_path, config)
-    grouped = lock["protocol"] == GROUPED_PROTOCOL
+    grouped = is_grouped_protocol(lock["protocol"])
     # Training capacity is checked before creating run artifacts.
     for seed, entry in lock["seeds"].items():
         check_capacity(config, lock["dataset"]["name"], seed, entry["sizes"])

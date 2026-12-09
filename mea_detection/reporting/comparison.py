@@ -11,7 +11,7 @@ from sklearn.metrics import roc_auc_score
 from mea_detection.data.capacity import evaluation_capacity, evaluation_grid
 from mea_detection.configuration import project_path
 from mea_detection.experiments.artifacts import write_csv, write_json
-from mea_detection.experiments.protocol import EVALUATION_SETTINGS, GROUPED_PROTOCOL
+from mea_detection.experiments.protocol import EVALUATION_SETTINGS, is_grouped_protocol
 from mea_detection.evaluation.comparison import _interpret
 from mea_detection.evaluation.windows import calibration_threshold
 from .render import _plots, _report
@@ -32,7 +32,7 @@ def _availability(lock):
     for seed in settings["seeds"]:
         entry = lock["seeds"][str(seed)]
         grid = evaluation_grid(entry["sizes"], settings["window_sizes"], settings["attacker_ratios"])
-        if lock["protocol"] == GROUPED_PROTOCOL and entry.get("evaluation_availability") != grid:
+        if is_grouped_protocol(lock["protocol"]) and entry.get("evaluation_availability") != grid:
             raise ValueError("Evaluation availability differs from locked pool capacity")
         availability.extend({"dataset": lock["dataset"]["name"], "seed": seed,
                              "split": _split(cell["requested_ratio"]), **cell} for cell in grid)
@@ -88,7 +88,7 @@ def _case_results(path, case, lock, methods):
             result = {"dataset": lock["dataset"]["name"], "seed": case["seed"], "window_size": case["window_size"],
                       "method": method, "split": split, "windows": len(entries), "alerts": alerts,
                       "detection_rate": alerts / len(entries)}
-            if lock["protocol"] == GROUPED_PROTOCOL:
+            if is_grouped_protocol(lock["protocol"]):
                 window = conditions[split]
                 result.update(attacker_count=window.attacker_count, actual_ratio=window.attacker_count / len(window.indices))
             rows.append(result)
@@ -127,7 +127,7 @@ def _load_results(paths):
         protocols.add(lock["protocol"])
         if len(protocols) > 1:
             raise ValueError("Incompatible protocols across compared runs")
-        grouped = lock["protocol"] == GROUPED_PROTOCOL
+        grouped = is_grouped_protocol(lock["protocol"])
         if grouped:
             settings = {key: lock["settings"][key] for key in EVALUATION_SETTINGS}
             settings["encoder"] = {key: value for key, value in lock["encoder"].items() if key != "cache_key"}
@@ -212,9 +212,10 @@ def summarize(paths, output):
             if values:
                 write_csv(output / filename, values)
         plots = _plots(aggregates, output)
-        grouped_target = runs[0]["calibration_target_fpr"] if runs[0]["metadata"]["protocol"] == GROUPED_PROTOCOL else None
+        grouped_target = runs[0]["calibration_target_fpr"] if is_grouped_protocol(runs[0]["metadata"]["protocol"]) else None
+        configs = {run["metadata"]["dataset"]["name"]: json.loads((Path(run["path"]) / "config.json").read_text(encoding="utf-8")) for run in runs}
         (output / "REPORT.md").write_text(_report(aggregates, endpoints, availability, plots,
-                                                grouped_target=grouped_target), encoding="utf-8")
+                                                grouped_target=grouped_target, rows=rows, configs=configs), encoding="utf-8")
         metadata["status"] = "complete"
         write_json(output / "metadata.json", metadata)
     except Exception as exc:

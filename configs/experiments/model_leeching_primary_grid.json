@@ -42,5 +42,7 @@
     "weight_decay": 0.0001,
     "variance_regularizer": 1E-08,
     "gradient_clip": 10.0
-  }
+  },
+  "grouped_train_fraction": 0.8,
+  "calibration_policy": "separate-resampled"
 }

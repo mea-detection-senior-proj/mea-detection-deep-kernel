@@ -57,6 +57,27 @@ fresh protocol lock for this split. Historical configs without `split_policy`
 resolve to the original split, and saved historical runs can still be reported
 with their matching locks.
 
+### Model Leeching calibration ablation
+
+Run the opt-in grouped 80/20 comparison with fresh outputs:
+
+```powershell
+foreach ($arm in 'a', 'b', 'c') {
+    .\.venv\Scripts\python.exe -m mea_detection run --config "configs/experiments/model_leeching_calibration_80_20_$arm.json"
+    if ($LASTEXITCODE) { break }
+}
+```
+
+Arm A draws calibration and reference windows from the shared holdout. Arm B
+allocates whole holdout groups to disjoint reference and calibration pools.
+Arm C uses the same pools and calibration targets as B and locks one bank of
+20 reference windows per seed and window size for all scoring. The three arms
+share fitting groups and incoming Test draws, with separate protocol locks.
+Compare each arm's `report/per_seed.csv` for FPR and TPR. Within each
+`results/seed_*/window_*/` directory, `metadata.json` records thresholds and
+`calibration_scores.csv` and the `heldout_benign` rows in `scores.csv` provide
+the two benign score distributions.
+
 ## Full workflow and shared protocol
 
 ```powershell

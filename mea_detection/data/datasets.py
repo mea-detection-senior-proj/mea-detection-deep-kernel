@@ -26,7 +26,7 @@ def context_of(text):
     return None
 
 
-def split_rows(benign, attack, seed, grouping_policy, *, split_policy=LEGACY_SPLIT):
+def split_rows(benign, attack, seed, grouping_policy, *, split_policy=LEGACY_SPLIT, train_fraction=.5, separate_calibration=False):
     """Keep transitive ID/text/source groups intact; remove cross-label text ambiguity."""
     if grouping_policy not in ("id-text-only", "id-text-attack-context", "id-text-available-context"):
         raise ValueError("Unknown grouping policy")
@@ -61,8 +61,10 @@ def split_rows(benign, attack, seed, grouping_policy, *, split_policy=LEGACY_SPL
     groups = list(groups.values())
     np.random.default_rng(seed).shuffle(groups)
     if split_policy == GROUPED_SPLIT:
-        allocated = _allocate_grouped(groups)
-        fractions = {"train_side": .5, "test": .5}
+        allocated = _allocate_grouped(groups, train_fraction)
+        fractions = {"train_side": train_fraction, "test": round(1 - train_fraction, 2)}
+        if separate_calibration:
+            _split_holdout(allocated, seed)
     else:
         sizes = [int(len(groups) * f) for f in FRACTIONS[:-1]]
         sizes.append(len(groups) - sum(sizes))
@@ -97,8 +99,8 @@ def split_rows(benign, attack, seed, grouping_policy, *, split_policy=LEGACY_SPL
     return partitions, audit, manifest
 
 
-def _allocate_grouped(groups):
-    boundary = len(groups) // 2
+def _allocate_grouped(groups, train_fraction):
+    boundary = int(len(groups) * train_fraction)
     allocated = {"train": [], "holdout": [], "test": groups[boundary:]}
     benign_count = 0
     for group in groups[:boundary]:
@@ -110,3 +112,16 @@ def _allocate_grouped(groups):
                 continue
         allocated["train"].append(group)
     return allocated
+
+
+def _split_holdout(allocated, seed):
+    groups = allocated.pop("holdout")
+    np.random.default_rng(np.random.SeedSequence([seed, 7129])).shuffle(groups)
+    allocated.update(reference=[], calibration=[])
+    benign_count = 0
+    for group in groups:
+        if benign_count < BENIGN_HOLDOUT_MINIMUM // 2:
+            allocated["reference"].append(group)
+            benign_count += len({normalize(row["query"]) for label, row in group if label == "benign"})
+        else:
+            allocated["calibration"].append(group)

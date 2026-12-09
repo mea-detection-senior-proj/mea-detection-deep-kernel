@@ -47,7 +47,7 @@ def verify_lock(path, config, *, require_current_source=True):
     if digest(json.dumps(metadata, sort_keys=True)) != lock_id:
         raise ValueError("Protocol lock metadata was modified")
     metadata["lock_id"] = lock_id
-    validate_settings(metadata, config)
+    validate_settings(metadata, config, allow_historical=not require_current_source)
     if require_current_source and metadata.get("code", {}).get("pipeline_source_sha256") != code_identity()["pipeline_source_sha256"]:
         raise ValueError("Protocol source identity is incompatible; prepare a new protocol lock")
     for relative, expected in metadata["files"].items():

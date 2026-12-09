@@ -29,9 +29,10 @@ def sample(pool, size, rng):
     return np.asarray(rng.choice(pool, size=size, replace=False), dtype=np.int64)
 
 
-def make_windows(benign, attack, reference, size, repeats, count, ratios, rng, *, exclude_target=False):
+def make_windows(benign, attack, reference, size, repeats, count, ratios, rng, *, exclude_target=False, reference_rng=None, reference_bank=None):
     if size < 2 or repeats < 1 or count < 1:
         raise ValueError("Window size >= 2 and positive repeats/count required")
+    reference_rng = rng if reference_rng is None else reference_rng
     windows = []
     reference = np.asarray(reference)
     for ratio in ratios:
@@ -41,6 +42,8 @@ def make_windows(benign, attack, reference, size, repeats, count, ratios, rng, *
             indices = np.concatenate([sample(benign, size - n_attack, rng), sample(attack, n_attack, rng)])
             rng.shuffle(indices)
             eligible = reference[~np.isin(reference, indices)] if exclude_target else reference
-            refs = np.stack([sample(eligible, size, rng) for _ in range(repeats)])
+            refs = reference_bank
+            if refs is None:
+                refs = np.stack([sample(eligible, size, reference_rng) for _ in range(repeats)])
             windows.append(Window(split, indices, refs, n_attack, ratio))
     return windows

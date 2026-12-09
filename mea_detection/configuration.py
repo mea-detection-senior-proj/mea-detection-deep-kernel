@@ -14,6 +14,7 @@ DEFAULTS = {
     "methods": ["rbf", "multi_rbf"], "seeds": [1, 20, 42], "window_sizes": [100, 250, 500, 1500],
     "attacker_ratios": [.01, .05, .1, .25, 1.0], "reference_repeats": 20,
     "calibration_windows": 200, "test_windows": 100, "target_fpr": .05, "bandwidth_sample_size": 2000,
+    "grouped_train_fraction": .5, "calibration_policy": "shared",
     "protocol_lock": None, "split_policy": LEGACY_SPLIT, "training": {},
 }
 
@@ -64,6 +65,13 @@ def load_config(path=None, overrides=None):
         raise ValueError("protocol_lock must be a nonempty path string")
     if config["split_policy"] not in (LEGACY_SPLIT, GROUPED_SPLIT):
         raise ValueError("Unknown split_policy")
+    if type(config["grouped_train_fraction"]) not in (int, float) or config["grouped_train_fraction"] not in (.5, .8):
+        raise ValueError("grouped_train_fraction must be 0.5 or 0.8")
+    if config["calibration_policy"] not in ("shared", "separate-resampled", "separate-fixed"):
+        raise ValueError("Unknown calibration_policy")
+    if config["split_policy"] != GROUPED_SPLIT and (config["grouped_train_fraction"] != .5
+                                                   or config["calibration_policy"] != "shared"):
+        raise ValueError("Experimental calibration settings require grouped-train-test")
     from mea_detection.detection.settings import validate_training
     config["training"] = validate_training(config["training"])
     if config["split_policy"] == GROUPED_SPLIT:

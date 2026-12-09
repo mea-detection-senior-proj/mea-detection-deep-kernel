@@ -51,6 +51,12 @@ def preflight(config):
                  for cell in evaluation_grid(sizes, config["window_sizes"], config["attacker_ratios"])]
         cases = sum(cell["supported"] for cell in cells if cell["requested_ratio"] == 0)
         plan.update(split_policy=GROUPED_SPLIT, evaluation_availability=cells,
+                    grouped_train_fraction=config.get("grouped_train_fraction", .5),
+                    calibration_policy=config.get("calibration_policy", "shared"),
+                    group_counts_by_seed={seed: audit["group_counts"] for seed, _, audit, _ in plans}
+                    if not config.get("protocol_lock") else {
+                        int(seed): entry.get("group_counts", {}) for seed, entry in lock["seeds"].items()
+                    },
                     seed_window_cases=cases, method_cases=cases * len(config["methods"]),
                     maximum_test_windows_per_case=plan.pop("test_windows_per_case"))
     return plan
