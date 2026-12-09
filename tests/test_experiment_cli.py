@@ -1,5 +1,6 @@
 """CLI precedence, no-side-effect dry runs and complete selected-method workflows."""
 import contextlib
+import csv
 import io
 import json
 from pathlib import Path
@@ -95,6 +96,119 @@ class ExperimentCLITests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "evaluation window"):
             preflight(bad)
         self.assertFalse(Path(config["output"]).exists())
+
+    def test_grouped_preflight_requires_the_benign_holdout_minimum(self):
+        config = load_config(self.path, {"split_policy": "grouped-train-test"})
+        with self.assertRaisesRegex(ValueError, r"Dataset fixture, seed 42, .*holdout.*3500"):
+            preflight(config)
+        self.assertFalse(Path(config["output"]).exists())
+
+    def test_grouped_run_shares_disjoint_draws_and_reports_unavailable_conditions(self):
+        from migration_fixture import fixture_encoder
+        from mea_detection.experiments.protocol_io import load_draws
+
+        benign = [{"id": f"b-{i}", "query": f"benign text {i}"} for i in range(7402)]
+        benign.extend({"id": row["id"], "query": row["query"].upper()} for row in benign[:12])
+        attack = [{"id": f"b-{i}" if i < 15 else f"a-{i}", "query": f"attack text {i}"} for i in range(30)]
+        for folder, rows in (("normal", benign), ("attacker", attack)):
+            (self.dataset / folder / "queries.jsonl").write_text("\n".join(json.dumps(row) for row in rows))
+        config = load_config(self.path, {"split_policy": "grouped-train-test", "window_sizes": [4, 40, 100, 1800],
+                                        "attacker_ratios": [.02, 1., .01499999],
+                                        "bandwidth_sample_size": 512, "training": {"epochs": 2, "steps_per_epoch": 3}})
+        with contextlib.redirect_stdout(io.StringIO()):
+            output = execute(config, encode=fixture_encoder)
+
+        protocol = output / "protocol/seed_42"
+        audit = json.loads((protocol / "split_audit.json").read_text())
+        self.assertEqual(audit["sizes"]["holdout"]["benign"], 3500)
+        self.assertGreater(audit["sizes"]["holdout"]["attack"], 0)
+        counts = audit["group_counts"]
+        self.assertEqual(counts["test"], counts["train"] + counts["holdout"] + 1)
+        manifest = json.loads((protocol / "split_manifest.json").read_text())
+        fit_ids = {row["id_sha256"] for rows in manifest["train"].values() for row in rows}
+        holdout_ids = {row["id_sha256"] for rows in manifest["holdout"].values() for row in rows}
+        self.assertTrue(fit_ids.isdisjoint(holdout_ids))
+        pools = json.loads((protocol / "pools.json").read_text())
+        holdout = set(pools["holdout"]["benign"])
+        calibration, test = load_draws(protocol / "window_40.npz")
+        self.assertEqual({window.requested_ratio for window in test}, {0, .02, .01499999})
+        self.assertTrue(all(set(window.indices) <= holdout for window in calibration))
+        test_pool = set(pools["test"]["benign"] + pools["test"]["attack"])
+        self.assertTrue(all(set(window.indices) <= test_pool for window in test))
+        for window in calibration + test:
+            for reference in window.references:
+                self.assertEqual(len(set(reference)), 40)
+                self.assertTrue(set(reference) <= holdout)
+                self.assertTrue(set(reference).isdisjoint(window.indices))
+
+        training = json.loads((output / "results/seed_42/training.json").read_text())
+        self.assertEqual(training["selected_epoch"], 2)
+        self.assertEqual(training["optimizer_steps"], 6)
+        self.assertNotIn("best_validation_objective", training)
+        with (output / "report/availability.csv").open(newline="") as stream:
+            cells = {(int(row["window_size"]), row["split"]): row for row in csv.DictReader(stream)}
+        self.assertEqual(cells[40, "attacker"]["supported"], "False")
+        self.assertIn("test_attack", cells[40, "attacker"]["shortages"])
+        self.assertEqual(cells[40, "mixed_0.02"]["supported"], "True")
+        self.assertIn("holdout_benign", cells[1800, "heldout_benign"]["shortages"])
+        self.assertFalse((protocol / "window_1800.npz").exists())
+        with (output / "report/per_seed.csv").open(newline="") as stream:
+            near_boundary = [row for row in csv.DictReader(stream)
+                             if row["window_size"] == "100" and row["split"] == "mixed_0.015"]
+        self.assertEqual(len(near_boundary), 3)
+        self.assertEqual({row["attacker_count"] for row in near_boundary}, {"1"})
+        self.assertEqual({row["actual_ratio"] for row in near_boundary}, {"0.01"})
+
+        import torch
+        from mea_detection.detection.checkpoints import load_detector
+        lock = json.loads((output / "protocol/lock.json").read_text())
+        checkpoint = output / "results/seed_42/deep_kernel.pt"
+        reference_model = load_detector(checkpoint, expected_lock_id=lock["lock_id"])
+        self.assertFalse(reference_model.training)
+        self.assertTrue(all(not parameter.requires_grad for parameter in reference_model.parameters()))
+        seeds = lock["seeds"]
+        self.assertEqual(seeds["42"]["median_bandwidth_source"], "train_benign")
+        z = torch.as_tensor(np.load(output / "protocol/embeddings.npy"), dtype=torch.float64)
+        fit = z[pools["train"]["benign"]].numpy()
+        first, second = np.triu_indices(len(fit), k=1)
+        distances = np.sort(np.linalg.norm(fit[first] - fit[second], axis=1))
+        self.assertLess(len(fit), config["bandwidth_sample_size"])
+        self.assertAlmostEqual(seeds["42"]["median_bandwidth"], distances[(len(distances) - 1) // 2], places=12)
+        with (output / "results/seed_42/window_40/scores.csv").open(newline="") as stream:
+            scores = list(csv.DictReader(stream))
+        for row in (row for row in scores if row["method"] == "deep_kernel"):
+            draw = test[int(row["window_id"])]
+            self.assertAlmostEqual(float(row["score"]), reference_model.score(
+                z, z[draw.indices], torch.as_tensor(draw.references)), places=12)
+
+        for part, indices in (("holdout", holdout), ("test", test_pool)):
+            with self.subTest(edited_embeddings=part):
+                def perturbed_encoder(texts, *args):
+                    embeddings, metadata = fixture_encoder(texts, *args)
+                    embeddings[sorted(indices)] += 50
+                    return embeddings, metadata
+
+                altered_config = {**config, "output": str(self.root / f"altered-{part}"), "window_sizes": [40]}
+                with contextlib.redirect_stdout(io.StringIO()):
+                    altered = execute(altered_config, encode=perturbed_encoder)
+                altered_lock = json.loads((altered / "protocol/lock.json").read_text())
+                self.assertEqual(seeds["42"]["median_bandwidth"], altered_lock["seeds"]["42"]["median_bandwidth"])
+                altered_model = load_detector(altered / "results/seed_42/deep_kernel.pt")
+                for name, tensor in reference_model.state_dict().items():
+                    torch.testing.assert_close(tensor, altered_model.state_dict()[name], rtol=0, atol=0)
+                if part == "test":
+                    case = "results/seed_42/window_40/metadata.json"
+                    self.assertEqual(json.loads((output / case).read_text())["thresholds"],
+                                     json.loads((altered / case).read_text())["thresholds"])
+
+        reuse = {**config, "methods": ["rbf"], "protocol_lock": str(output / "protocol"),
+                 "output": str(self.root / "grouped-reuse")}
+        with contextlib.redirect_stdout(io.StringIO()):
+            reused = execute(reuse, encode=lambda *_: self.fail("A prepared lock should not re-encode"))
+        reused_run = json.loads((reused / "results/metadata.json").read_text())
+        self.assertEqual(reused_run["lock_id"], lock["lock_id"])
+        with self.assertRaisesRegex(ValueError, "split_policy"):
+            preflight({**reuse, "split_policy": "legacy", "output": str(self.root / "legacy-conflict")})
 
     def test_all_methods_then_baseline_only_reuse_and_lock_conflict(self):
         config = load_config(self.path)

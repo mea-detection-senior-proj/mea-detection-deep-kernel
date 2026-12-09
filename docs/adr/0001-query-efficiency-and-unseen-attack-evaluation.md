@@ -4,6 +4,8 @@ status: accepted
 
 # Evaluate query efficiency with a reusable attack-informed kernel
 
+[ADR 0004](0004-grouped-train-test-and-benign-holdout.md) updates the split, median-bandwidth data source, and Deep Kernel checkpoint selection for the three-method Experiment 3 benchmark. The broader comparison described here also includes Learned Bandwidth RBF and the MLP Classifier.
+
 The primary research question is whether deep-kernel MMD reaches a target detection rate with a smaller window than conventional MMD at a given attacker fraction and controlled false-positive budget. Training may use known attack examples over frozen sentence embeddings; each training fold produces one frozen kernel reused across evaluated window sizes and attacker fractions, rather than a kernel specialized to the true incoming attacker fraction. For unseen-attack evaluation, historical benign traffic from the monitored service is permitted with purpose-separated partitions, while the held-out attack family is excluded from kernel training, parameter tuning, and method selection.
 
 ## Methodological starting point

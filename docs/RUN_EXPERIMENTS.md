@@ -1,7 +1,7 @@
 # Active experiment commands
 
 Run commands at the repository root with `python -m mea_detection`. On this
-Windows checkout, substitute `.\.venv\Scripts\python.exe` for `python`.
+Windows checkout, substitute `.\.venv\Scripts\python.exe` for `python` if that environment has the project dependencies installed.
 The active package is intentionally usable without installation metadata.
 
 ## Configuration and preflight
@@ -28,6 +28,34 @@ python -m mea_detection audit --data-root data --output artifacts/migrated_readi
 Audit writes readiness records only. It checks local data, duplicate/group
 separation and capacity; it does not measure detector performance. Every output
 directory must be new, including audit and report destinations.
+
+### Experiment 3 primary grid
+
+Use `model_leeching_primary_grid.json`, `meaeq_sst2_primary_grid.json`, or
+`me_bert_sst2_wiki_primary_grid.json` under `configs/experiments/` to compare
+RBF, Multi-RBF, and Deep Kernel. The `Full-DeepKernel-*` configs use the same
+protocol with Deep Kernel selected. For example:
+
+```powershell
+python -m mea_detection run --config configs/experiments/model_leeching_primary_grid.json --dry-run
+python -m mea_detection run --config configs/experiments/model_leeching_primary_grid.json
+```
+
+These configs select `split_policy: grouped-train-test` and new output paths.
+Each seed splits query groups 50/50, assigning any extra group to Test. The
+Train side reserves whole groups for a holdout of at least 3,500 distinct benign
+queries. Calibration and Reference share the holdout, with disjoint queries
+within each calibration pair. Median bandwidth comes from benign fit queries.
+The final Deep Kernel checkpoint follows 30 epochs of 16 optimizer steps, and
+each method uses a benign 95th-percentile threshold on the mean of 20 MMD scores.
+
+Dry-run shows fit, holdout, and Test counts and the availability of each
+evaluation condition. Unsupported conditions are listed in `availability.csv`
+with the missing counts, and supported conditions still run. An unsupported
+benign-only Test window makes that entire seed/window size unavailable. Use a
+fresh protocol lock for this split. Historical configs without `split_policy`
+resolve to the original split, and saved historical runs can still be reported
+with their matching locks.
 
 ## Full workflow and shared protocol
 

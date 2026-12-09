@@ -6,6 +6,9 @@ import numpy as np
 
 PARTITIONS = ("train", "validation", "reference", "calibration", "test")
 FRACTIONS = (.2, .1, .25, .2, .25)
+LEGACY_SPLIT = "legacy"
+GROUPED_SPLIT = "grouped-train-test"
+BENIGN_HOLDOUT_MINIMUM = 3500
 
 
 def normalize(text):
@@ -23,7 +26,7 @@ def context_of(text):
     return None
 
 
-def split_rows(benign, attack, seed, grouping_policy):
+def split_rows(benign, attack, seed, grouping_policy, *, split_policy=LEGACY_SPLIT):
     """Keep transitive ID/text/source groups intact; remove cross-label text ambiguity."""
     if grouping_policy not in ("id-text-only", "id-text-attack-context", "id-text-available-context"):
         raise ValueError("Unknown grouping policy")
@@ -57,19 +60,27 @@ def split_rows(benign, attack, seed, grouping_policy):
             groups.setdefault(root(i), []).append(item)
     groups = list(groups.values())
     np.random.default_rng(seed).shuffle(groups)
-    sizes = [int(len(groups) * f) for f in FRACTIONS[:-1]]
-    sizes.append(len(groups) - sum(sizes))
-    partitions = {part: {"benign": [], "attack": []} for part in PARTITIONS}
-    cursor = 0
-    for part, size in zip(PARTITIONS, sizes):
+    if split_policy == GROUPED_SPLIT:
+        allocated = _allocate_grouped(groups)
+        fractions = {"train_side": .5, "test": .5}
+    else:
+        sizes = [int(len(groups) * f) for f in FRACTIONS[:-1]]
+        sizes.append(len(groups) - sum(sizes))
+        allocated = {}
+        cursor = 0
+        for part, size in zip(PARTITIONS, sizes):
+            allocated[part] = groups[cursor:cursor + size]
+            cursor += size
+        fractions = dict(zip(PARTITIONS, FRACTIONS))
+    partitions = {part: {"benign": [], "attack": []} for part in allocated}
+    for part, members in allocated.items():
         used = set()
-        for group in groups[cursor:cursor + size]:
+        for group in members:
             for label, row in group:
                 key = (label, normalize(row["query"]))
                 if key not in used:
                     partitions[part][label].append(row)
                     used.add(key)
-        cursor += size
     manifest = {part: {label: [{"id_sha256": digest(r["id"]),
                                "text_sha256": digest(normalize(r["query"]))} for r in entries]
                        for label, entries in classes.items()} for part, classes in partitions.items()}
@@ -77,7 +88,25 @@ def split_rows(benign, attack, seed, grouping_policy):
              "source_provenance_available": grouping_policy == "id-text-attack-context",
              "recognized_attack_context_rows": sum(context_of(r["query"]) is not None for r in attack),
              "cross_label_unique_texts_removed": len(collisions),
-             "group_fractions": dict(zip(PARTITIONS, FRACTIONS)),
+             "group_fractions": fractions,
              "sizes": {p: {label: len(items) for label, items in classes.items()}
                        for p, classes in partitions.items()}}
+    if split_policy == GROUPED_SPLIT:
+        audit.update(split_policy=split_policy,
+                     group_counts={part: len(members) for part, members in allocated.items()})
     return partitions, audit, manifest
+
+
+def _allocate_grouped(groups):
+    boundary = len(groups) // 2
+    allocated = {"train": [], "holdout": [], "test": groups[boundary:]}
+    benign_count = 0
+    for group in groups[:boundary]:
+        if benign_count < BENIGN_HOLDOUT_MINIMUM:
+            benign_texts = {normalize(row["query"]) for label, row in group if label == "benign"}
+            if benign_texts:
+                allocated["holdout"].append(group)
+                benign_count += len(benign_texts)
+                continue
+        allocated["train"].append(group)
+    return allocated

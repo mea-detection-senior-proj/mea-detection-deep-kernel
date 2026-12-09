@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from mea_detection.paths import ROOT, project_path
+from mea_detection.data.datasets import GROUPED_SPLIT, LEGACY_SPLIT
 DEFAULTS = {
     "dataset": None, "dataset_config": None,
     "data_root": "data", "output": "artifacts/mmd_comparison", "cache_dir": "artifacts/cache/embeddings",
@@ -13,7 +14,7 @@ DEFAULTS = {
     "methods": ["rbf", "multi_rbf"], "seeds": [1, 20, 42], "window_sizes": [100, 250, 500, 1500],
     "attacker_ratios": [.01, .05, .1, .25, 1.0], "reference_repeats": 20,
     "calibration_windows": 200, "test_windows": 100, "target_fpr": .05, "bandwidth_sample_size": 2000,
-    "protocol_lock": None, "training": {},
+    "protocol_lock": None, "split_policy": LEGACY_SPLIT, "training": {},
 }
 
 
@@ -61,8 +62,12 @@ def load_config(path=None, overrides=None):
         raise ValueError("methods must contain distinct rbf/multi_rbf/deep_kernel entries")
     if config["protocol_lock"] is not None and (not isinstance(config["protocol_lock"], str) or not config["protocol_lock"].strip()):
         raise ValueError("protocol_lock must be a nonempty path string")
+    if config["split_policy"] not in (LEGACY_SPLIT, GROUPED_SPLIT):
+        raise ValueError("Unknown split_policy")
     from mea_detection.detection.settings import validate_training
     config["training"] = validate_training(config["training"])
+    if config["split_policy"] == GROUPED_SPLIT:
+        config["training"].pop("validation_pairs")
     ratios = config["attacker_ratios"]
     if not isinstance(ratios, list) or not ratios or any(type(r) not in (int, float) or not math.isfinite(r) or not 0 < r <= 1 for r in ratios):
         raise ValueError("attacker_ratios must be positive fractions <= 1")

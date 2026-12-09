@@ -25,14 +25,18 @@ def _plots(aggregates, output):
     return plots
 
 
-def _report(aggregates, endpoints, availability, plots):
+def _report(aggregates, endpoints, availability, plots, *, grouped_target=None):
     lines = ["# Locked comparison", "", "Adapted common evaluation protocol; not an unchanged reproduction of the original full detector.",
              "Rates are percentages. Variation is descriptive sample SD across seeds, not a confidence interval.",
              "For a single seed only the mean is shown; between-seed variation cannot be estimated.",
              "Repeated draws reuse finite pools; they do not establish source-population uncertainty or population FPR control.", ""]
-    for dataset in sorted({r["dataset"] for r in aggregates}):
+    for dataset in sorted({r["dataset"] for r in availability}):
         selected = [r for r in aggregates if r["dataset"] == dataset]
-        lines += [f"## {dataset}", "", "| Window | Method | Condition | Seeds | Rate (mean and sample SD) | Paired benign FPR (mean) |", "|---:|---|---|---:|---:|---:|"]
+        lines += [f"## {dataset}", ""]
+        if selected:
+            lines += ["| Window | Method | Condition | Seeds | Rate (mean and sample SD) | Paired benign FPR (mean) |", "|---:|---|---|---:|---:|---:|"]
+        else:
+            lines.append("All evaluation conditions were unavailable.")
         for row in selected:
             label = "Benign FPR" if row["split"] == "heldout_benign" else f"TPR {100 * (1 if row['split'] == 'attacker' else float(row['split'][6:])):g}%"
             value = f"{100 * row['rate_mean']:.2f}"
@@ -55,10 +59,17 @@ def _report(aggregates, endpoints, availability, plots):
         for name, split, filename in plots:
             if name == dataset:
                 lines += ["", f"![{dataset} {split}: TPR and measured FPR]({filename})"]
-    lines += ["", "Full per-seed rates and paired measured FPR: per_seed.csv. Availability: availability.csv.",
+    evidence = "Full per-seed rates and paired measured FPR: per_seed.csv. " if aggregates else ""
+    if grouped_target is None:
+        calibration_note = "Thresholds use benign calibration; learned checkpoint selection uses validation."
+    else:
+        quantile = 100 * (1 - grouped_target)
+        calibration_note = (f"Thresholds use the empirical {quantile:g}th percentile of benign calibration scores "
+                            f"(calibration target FPR {grouped_target:.2%}). Deep Kernel uses the final scheduled checkpoint.")
+    lines += ["", evidence + "Availability: availability.csv.",
               "All compared methods use the same verified locked windows and reference draws within each dataset.",
               "Same nominal calibration target does not prove matched measured FPR. No test threshold adjustment.",
-              "Thresholds use benign calibration; learned checkpoint selection uses validation.",
+              calibration_note,
               "No unseen-family or cross-dataset transfer claim. Existing datasets are development-exposed benchmarks."]
     return "\n".join(lines) + "\n"
 

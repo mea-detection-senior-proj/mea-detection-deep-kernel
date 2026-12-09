@@ -8,9 +8,10 @@ from pathlib import Path
 import numpy as np
 from sklearn.metrics import roc_auc_score
 
-from mea_detection.data.capacity import evaluation_capacity
+from mea_detection.data.capacity import evaluation_capacity, evaluation_grid
 from mea_detection.configuration import project_path
 from mea_detection.experiments.artifacts import write_csv, write_json
+from mea_detection.experiments.protocol import EVALUATION_SETTINGS, GROUPED_PROTOCOL
 from mea_detection.evaluation.comparison import _interpret
 from mea_detection.evaluation.windows import calibration_threshold
 from .render import _plots, _report
@@ -26,10 +27,16 @@ def _split(ratio):
 
 
 def _availability(lock):
-    return [{"dataset": lock["dataset"]["name"], "seed": seed, "split": _split(ratio),
-             **evaluation_capacity(lock["seeds"][str(seed)]["sizes"], size, ratio)}
-            for seed in lock["settings"]["seeds"] for size in lock["settings"]["window_sizes"]
-            for ratio in [0, *lock["settings"]["attacker_ratios"]]]
+    settings = lock["settings"]
+    availability = []
+    for seed in settings["seeds"]:
+        entry = lock["seeds"][str(seed)]
+        grid = evaluation_grid(entry["sizes"], settings["window_sizes"], settings["attacker_ratios"])
+        if lock["protocol"] == GROUPED_PROTOCOL and entry.get("evaluation_availability") != grid:
+            raise ValueError("Evaluation availability differs from locked pool capacity")
+        availability.extend({"dataset": lock["dataset"]["name"], "seed": seed,
+                             "split": _split(cell["requested_ratio"]), **cell} for cell in grid)
+    return availability
 
 
 def _case_results(path, case, lock, methods):
@@ -47,6 +54,8 @@ def _case_results(path, case, lock, methods):
     if {(r["method"], int(r["window_id"])) for r in cal_scores} != {(m, i) for m in methods for i in range(len(calibration))} or len(cal_scores) != len(methods) * len(calibration):
         raise ValueError("Missing, duplicate or unexpected calibration scores")
     rows, auc = [], []
+    sizes = lock["seeds"][str(case["seed"])]["sizes"]
+    conditions = {window.split: window for window in test}
     for method in methods:
         null = [float(r["score"]) for r in cal_scores if r["method"] == method]
         if not null or not all(math.isfinite(v) for v in null):
@@ -67,7 +76,7 @@ def _case_results(path, case, lock, methods):
                 raise ValueError("Invalid score, threshold or alert decision")
             grouped[window.split].append((value, int(row["suspicious"])))
         expected_splits = {_split(r) for r in [0, *lock["settings"]["attacker_ratios"]]
-                           if evaluation_capacity(lock["seeds"][str(case["seed"])]["sizes"], case["window_size"], r)["supported"]}
+                           if evaluation_capacity(sizes, case["window_size"], r)["supported"]}
         if set(grouped) != expected_splits or "heldout_benign" not in grouped:
             raise ValueError("Locked draws do not cover declared supported conditions")
         negative = [v for v, _ in grouped["heldout_benign"]]
@@ -76,9 +85,13 @@ def _case_results(path, case, lock, methods):
             if len(entries) != expected_count:
                 raise ValueError("Test window count differs from protocol")
             alerts = sum(alert for _, alert in entries)
-            rows.append({"dataset": lock["dataset"]["name"], "seed": case["seed"], "window_size": case["window_size"],
-                         "method": method, "split": split, "windows": len(entries), "alerts": alerts,
-                         "detection_rate": alerts / len(entries)})
+            result = {"dataset": lock["dataset"]["name"], "seed": case["seed"], "window_size": case["window_size"],
+                      "method": method, "split": split, "windows": len(entries), "alerts": alerts,
+                      "detection_rate": alerts / len(entries)}
+            if lock["protocol"] == GROUPED_PROTOCOL:
+                window = conditions[split]
+                result.update(attacker_count=window.attacker_count, actual_ratio=window.attacker_count / len(window.indices))
+            rows.append(result)
             if split != "heldout_benign":
                 positive = [v for v, _ in entries]
                 auc.append({"dataset": lock["dataset"]["name"], "method": method, "seed": case["seed"],
@@ -94,8 +107,9 @@ def _key(row):
 def _load_results(paths):
     from mea_detection.experiments.protocol_io import verify_lock
     runs, rows, auc, availability, locks = [], [], [], [], {}
-    seen, method_sets = set(), defaultdict(set)
-    sources = set()
+    method_sets = defaultdict(set)
+    sources, protocols = set(), set()
+    comparison_settings = None
     for path in map(lambda p: project_path(str(p)), paths):
         meta = json.loads((path / "metadata.json").read_text(encoding="utf-8"))
         if meta["status"] != "complete":
@@ -110,16 +124,32 @@ def _load_results(paths):
         sources.add(source)
         if len(sources) > 1:
             raise ValueError("Incompatible source identities across compared runs")
+        protocols.add(lock["protocol"])
+        if len(protocols) > 1:
+            raise ValueError("Incompatible protocols across compared runs")
+        grouped = lock["protocol"] == GROUPED_PROTOCOL
+        if grouped:
+            settings = {key: lock["settings"][key] for key in EVALUATION_SETTINGS}
+            settings["encoder"] = {key: value for key, value in lock["encoder"].items() if key != "cache_key"}
+            if comparison_settings is None:
+                comparison_settings = settings
+            elif comparison_settings != settings:
+                different = [key for key in settings if settings[key] != comparison_settings[key]]
+                raise ValueError(f"Incompatible evaluation settings across compared runs: {', '.join(different)}")
         dataset = lock["dataset"]["name"]
         if meta["lock_id"] != lock["lock_id"] or meta["dataset"] != lock["dataset"] or meta["protocol"] != lock["protocol"]:
             raise ValueError("Run identity differs from protocol lock")
         if dataset in locks and locks[dataset] != lock["lock_id"]:
             raise ValueError("Protocol lock IDs differ for the same dataset")
+        declared = _availability(lock)
         if dataset not in locks:
             locks[dataset] = lock["lock_id"]
-            availability.extend(_availability(lock))
+            availability.extend(declared)
         lock["path"] = meta["protocol_lock"]
         expected_cases = {(seed, size) for seed in lock["settings"]["seeds"] for size in lock["settings"]["window_sizes"]}
+        if grouped:
+            expected_cases = {(cell["seed"], cell["window_size"]) for cell in declared
+                              if cell["split"] == "heldout_benign" and cell["supported"]}
         locked_cases = {(c["seed"], c["window_size"]) for c in lock["cases"]}
         if locked_cases != expected_cases or len(lock["cases"]) != len(expected_cases):
             raise ValueError("Protocol cases differ from the declared seed/window grid")
@@ -130,28 +160,28 @@ def _load_results(paths):
         methods = config["methods"]
         if not methods or len(set(methods)) != len(methods):
             raise ValueError("Need distinct selected methods")
+        if method_sets[dataset].intersection(methods):
+            raise ValueError("Duplicate dataset/method results")
         reconstructed = []
         for case in lock["cases"]:
             case_rows, case_auc = _case_results(path, case, lock, methods)
             reconstructed.extend(case_rows)
             auc.extend(case_auc)
-        summary = _csv(path / "summary.csv")
+        summary_path = path / "summary.csv"
+        summary = _csv(summary_path) if reconstructed or summary_path.exists() else []
         by_key = {_key(r): r for r in summary}
         if len(by_key) != len(summary) or set(by_key) != {_key(r) for r in reconstructed}:
             raise ValueError("Summary coverage differs from locked score evidence")
         for row in reconstructed:
             key = _key(row)
-            if key in seen:
-                raise ValueError("Duplicate dataset/method/seed/window/split results")
-            seen.add(key)
             saved = by_key[key]
             if (int(saved["windows"]) != row["windows"] or int(saved["alerts"]) != row["alerts"]
                     or not math.isclose(float(saved["detection_rate"]), row["detection_rate"], rel_tol=0, abs_tol=1e-15)):
                 raise ValueError("Summary rates differ from per-window scores")
         method_sets[dataset].update(methods)
         rows.extend(reconstructed)
-        runs.append({"path": str(path), "metadata": meta})
-    if not rows:
+        runs.append({"path": str(path), "metadata": meta, "calibration_target_fpr": lock["settings"]["target_fpr"]})
+    if not runs:
         raise ValueError("No completed comparison results")
     if len({frozenset(m) for m in method_sets.values()}) != 1:
         raise ValueError("Datasets do not have identical selected methods")
@@ -161,15 +191,15 @@ def _load_results(paths):
             key = cell["dataset"], method, cell["seed"], cell["window_size"], cell["split"]
             if (key in by_key) != cell["supported"]:
                 raise ValueError("Methods do not cover the declared supported conditions")
-    return runs, rows, auc, availability, locks
+    return runs, rows, auc, availability, locks, method_sets
 
 
 def summarize(paths, output):
     output = project_path(str(output))
     if output.exists():
         raise FileExistsError(f"Refusing to overwrite comparison: {output}")
-    runs, rows, auc, availability, locks = _load_results(paths)
-    aggregates, endpoints, paired = _interpret(rows, availability)
+    runs, rows, auc, availability, locks, method_sets = _load_results(paths)
+    aggregates, endpoints, paired = _interpret(rows, availability, method_sets)
     output.mkdir(parents=True, exist_ok=False)
     metadata = {"status": "running", "lock_id": next(iter(locks.values())) if len(locks) == 1 else None,
                 "lock_ids": locks, "runs": runs, "endpoint": {"minimum_tpr": .9, "maximum_measured_fpr": .05},
@@ -182,7 +212,9 @@ def summarize(paths, output):
             if values:
                 write_csv(output / filename, values)
         plots = _plots(aggregates, output)
-        (output / "REPORT.md").write_text(_report(aggregates, endpoints, availability, plots), encoding="utf-8")
+        grouped_target = runs[0]["calibration_target_fpr"] if runs[0]["metadata"]["protocol"] == GROUPED_PROTOCOL else None
+        (output / "REPORT.md").write_text(_report(aggregates, endpoints, availability, plots,
+                                                grouped_target=grouped_target), encoding="utf-8")
         metadata["status"] = "complete"
         write_json(output / "metadata.json", metadata)
     except Exception as exc:

@@ -56,6 +56,14 @@ _Avoid_: Assuming that testing mixtures requires training on mixtures
 Historical benign queries that define the distribution against which incoming detection windows are compared.
 _Avoid_: Attacker reference, ground-truth test traffic
 
+**Benign holdout pool**:
+Benign queries on the Train side reserved from Deep Kernel fitting and shared as the source of reference and calibration windows.
+_Avoid_: Test pool, separate reference and calibration partitions
+
+**Calibration window**:
+A benign target window scored against reference traffic to estimate the alert threshold for its window size.
+_Avoid_: Validation window, benign test window
+
 **Calibration target FPR**:
 The intended benign-window false-positive rate used to set an alert threshold from benign calibration traffic.
 _Avoid_: Guaranteed test FPR

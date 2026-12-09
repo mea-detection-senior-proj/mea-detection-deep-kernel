@@ -1,4 +1,5 @@
 """Count distinct queries needed by evaluation windows and training pairs."""
+from mea_detection.data.datasets import BENIGN_HOLDOUT_MINIMUM
 from mea_detection.data.windows import attacker_count
 
 
@@ -6,11 +7,16 @@ def evaluation_capacity(sizes, size, ratio):
     if size < 2:
         raise ValueError("Window size >= 2 required")
     na = attacker_count(size, ratio)
-    needs = {"reference_benign": size, "calibration_benign": size,
-             "test_benign": size, "test_attack": na}
-    pools = {"reference_benign": sizes["reference"]["benign"],
-             "calibration_benign": sizes["calibration"]["benign"],
-             "test_benign": sizes["test"]["benign"], "test_attack": sizes["test"]["attack"]}
+    needs = {"test_benign": size, "test_attack": na}
+    pools = {"test_benign": sizes["test"]["benign"], "test_attack": sizes["test"]["attack"]}
+    if "holdout" in sizes:
+        calibration_benign = sizes["holdout"]["benign"]
+        needs["holdout_benign"] = max(BENIGN_HOLDOUT_MINIMUM, 2 * size)
+        pools["holdout_benign"] = calibration_benign
+    else:
+        calibration_benign = sizes["calibration"]["benign"]
+        needs.update(reference_benign=size, calibration_benign=size)
+        pools.update(reference_benign=sizes["reference"]["benign"], calibration_benign=calibration_benign)
     # Benign-only testing is required even for a pure-attack condition.
     shortages = [f"{key}: {pools[key]} < {need}" for key, need in needs.items() if pools[key] < need]
     bounds = []
@@ -22,10 +28,22 @@ def evaluation_capacity(sizes, size, ratio):
             "supported": not shortages, "shortages": "; ".join(shortages),
             "benign_disjoint_test_windows_row_bound": pools["test_benign"] // size,
             "condition_disjoint_test_windows_row_bound": min(bounds),
-            "disjoint_calibration_windows_row_bound": pools["calibration_benign"] // size}
+            "disjoint_calibration_windows_row_bound": calibration_benign // size}
+
+
+def evaluation_grid(sizes, window_sizes, ratios):
+    return [evaluation_capacity(sizes, size, ratio) for size in window_sizes for ratio in [0, *ratios]]
 
 
 def require_evaluation_capacity(sizes, window_sizes, ratios):
+    if "holdout" in sizes:
+        available = sizes["holdout"]["benign"]
+        needed = BENIGN_HOLDOUT_MINIMUM
+        if available < needed:
+            raise ValueError(f"Insufficient shared benign holdout: {available} < {needed}")
+        if sizes["train"]["benign"] < 2:
+            raise ValueError(f"Insufficient benign fit queries for bandwidth: {sizes['train']['benign']} < 2")
+        return
     for size in window_sizes:
         for ratio in [0, *ratios]:
             capacity = evaluation_capacity(sizes, size, ratio)
@@ -36,7 +54,8 @@ def require_evaluation_capacity(sizes, window_sizes, ratios):
 def training_capacity(sizes, size, ratio=1.):
     na = attacker_count(size, ratio)
     shortages = []
-    for part in ("train", "validation"):
+    partitions = ("train", "validation") if "validation" in sizes else ("train",)
+    for part in partitions:
         for label, need in (("benign", 2 * size - na), ("attack", na)):
             if sizes[part][label] < need:
                 shortages.append(f"{part}_{label}: {sizes[part][label]} < {need}")
