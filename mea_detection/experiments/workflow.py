@@ -8,7 +8,7 @@ from mea_detection.data.windows import attacker_count
 from mea_detection.configuration import ROOT, project_path
 from mea_detection.identity import code_identity
 from mea_detection.experiments.artifacts import write_json
-from mea_detection.experiments.protocol import check_capacity, partition_plans
+from mea_detection.experiments.protocol import PILOT_RULES, check_capacity, partition_plans
 
 
 def preflight(config):
@@ -59,6 +59,9 @@ def preflight(config):
                     },
                     seed_window_cases=cases, method_cases=cases * len(config["methods"]),
                     maximum_test_windows_per_case=plan.pop("test_windows_per_case"))
+    if config.get("permutation_count"):
+        plan.update(permutation_count=config["permutation_count"], permutation_seed=config["permutation_seed"],
+                    decision_rules=list(PILOT_RULES))
     return plan
 
 

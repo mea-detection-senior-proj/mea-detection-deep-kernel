@@ -239,6 +239,47 @@ class ExperimentCLITests(unittest.TestCase):
             execute({**baseline, "output": str(self.root / "conflict"), "reference_repeats": 3})
         self.assertFalse((self.root / "conflict").exists())
 
+    def test_permutation_pilot_locks_draws_and_rebuilds_validated_report(self):
+        from migration_fixture import fixture_encoder
+        from mea_detection.detection.training import fit_detector
+        from mea_detection.experiments.artifacts import write_csv
+        from mea_detection.reporting.comparison import summarize
+
+        benign = [{"id": f"b-{i}", "query": f"benign text {i}"} for i in range(5000)]
+        (self.dataset / "normal/queries.jsonl").write_text("\n".join(json.dumps(row) for row in benign))
+        self.settings.update(split_policy="grouped-train-test", grouped_train_fraction=.8,
+                             calibration_policy="separate-resampled", bandwidth_sample_size=16)
+        self.path.write_text(json.dumps(self.settings))
+        config, _ = self.parse("--permutation-count", "19", "--permutation-seed", "7")
+        with contextlib.redirect_stdout(io.StringIO()):
+            with patch("mea_detection.experiments.locked.fit_detector", wraps=fit_detector) as fit:
+                output = execute(config, encode=fixture_encoder)
+            self.assertEqual(fit.call_count, 1)
+            summarize([output / "results"], self.root / "rebuilt")
+
+        report = output / "report"
+        for name in ("REPORT.md", "permutation_pilot_per_seed.csv", "permutation_pilot_minimum_windows.csv"):
+            self.assertEqual((report / name).read_bytes(), (self.root / "rebuilt" / name).read_bytes())
+        with (report / "permutation_pilot_per_seed.csv").open(newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 3 * 3 * 3)
+        self.assertTrue(all(row["windows"] == "2" for row in rows))
+
+        lock = json.loads((output / "protocol/lock.json").read_text())
+        self.assertEqual(lock["settings"]["permutation_count"], 19)
+        self.assertEqual(lock["settings"]["permutation_seed"], 7)
+        with self.assertRaisesRegex(ValueError, "permutation_count"):
+            preflight({**config, "output": str(self.root / "mismatched"),
+                       "protocol_lock": str(output / "protocol"), "permutation_count": 199})
+
+        scores_path = output / "results/seed_42/window_4/scores.csv"
+        with scores_path.open(newline="") as stream:
+            scores = list(csv.DictReader(stream))
+        scores[0]["permutation_p_value"] = "0"
+        write_csv(scores_path, scores)
+        with self.assertRaisesRegex(ValueError, "Invalid permutation p-value"):
+            summarize([output / "results"], self.root / "tampered")
+
     def test_failure_records_status_without_overwriting_results(self):
         config = load_config(self.path)
         with patch("mea_detection.experiments.locked.embed_texts", side_effect=RuntimeError("Encoder unavailable")), \

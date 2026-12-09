@@ -78,6 +78,55 @@ Compare each arm's `report/per_seed.csv` for FPR and TPR. Within each
 `calibration_scores.csv` and the `heldout_benign` rows in `scores.csv` provide
 the two benign score distributions.
 
+### Per-window permutation pilot
+
+The Model Leeching pilot uses the Arm B pools and evaluates three decision rules
+with one fitted kernel per method and seed. The primary tables use the empirical
+95th-percentile rule with 20 reference draws. The pilot compares it with a
+single-draw percentile rule and a single-draw permutation rule. The latter two
+use the same first locked reference and the current unbiased MMD with all
+cross-group terms. Permutations shuffle pooled query labels at equal sizes while
+keeping the kernel fixed. The Monte Carlo p-value includes the observed assignment
+through the +1 correction. The permutation rule alerts at p <= 0.05. This nominal
+level applies under exchangeability of the pooled observations. Measured benign
+FPR is reported for each seed.
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+$config = 'configs/experiments/model_leeching_permutation_pilot.json'
+$stamp = Get-Date -Format yyyyMMdd_HHmmss
+$pilot = "artifacts/model_leeching_permutation_pilot_$stamp"
+& $python -m mea_detection run --config $config --output $pilot --dry-run
+& $python -m mea_detection run --config $config --seed 1 --window 500 --test-windows 4 --calibration-windows 10 --epochs 1 --permutation-count 199 --output "artifacts/model_leeching_permutation_smoke_$stamp"
+& $python -m mea_detection run --config $config --output $pilot
+```
+
+The pilot has a separate protocol identity and fresh output. It records the
+permutation count and seed in the lock. Per-window evidence in `scores.csv`
+includes the single-reference score, permutation exceedance count, p-value,
+alert and scoring time. The report includes the three rules' pass counts plus
+`permutation_pilot_per_seed.csv` and `permutation_pilot_minimum_windows.csv`.
+The per-seed CSV includes mean scoring time per window for each rule, including
+the single-reference Gram calculation in the permutation time.
+
+Verify the completed pilot by rebuilding the report into a fresh directory:
+
+```powershell
+$recheck = "${pilot}_recheck_$(Get-Date -Format yyyyMMdd_HHmmss)"
+$python = '.\.venv\Scripts\python.exe'
+& $python -m mea_detection report --runs "$pilot/results" --output $recheck
+if ($LASTEXITCODE -ne 0) { throw 'Pilot report validation failed' }
+foreach ($file in 'permutation_pilot_per_seed.csv', 'permutation_pilot_minimum_windows.csv') {
+    if ((Get-FileHash "$pilot/report/$file").Hash -ne (Get-FileHash "$recheck/$file").Hash) {
+        throw "Rebuilt output differs for $file"
+    }
+}
+```
+
+The report verifies locked draw identities, saved calibration thresholds and
+alert decisions. For permutation rows it verifies p against the saved exceedance
+count and the locked number of shuffles.
+
 ## Full workflow and shared protocol
 
 ```powershell

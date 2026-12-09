@@ -22,7 +22,8 @@ def parse_config(argv=None):
     seeds = parser.add_mutually_exclusive_group()
     seeds.add_argument("--seed", type=int)
     seeds.add_argument("--seeds", nargs="+", type=int)
-    for name in ("reference-repeats", "calibration-windows", "test-windows", "encode-batch-size", "bandwidth-sample-size"):
+    for name in ("reference-repeats", "calibration-windows", "test-windows", "encode-batch-size", "bandwidth-sample-size",
+                 "permutation-count", "permutation-seed"):
         parser.add_argument(f"--{name}", type=int)
     parser.add_argument("--attacker-ratios", type=float, nargs="+", help="Fractions, e.g. 0.01 0.05 0.1 1")
     parser.add_argument("--target-fpr", type=float, help="Calibration target as a fraction, e.g. 0.05")

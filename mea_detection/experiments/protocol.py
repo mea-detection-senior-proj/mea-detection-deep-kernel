@@ -7,6 +7,7 @@ from mea_detection.data.capacity import evaluation_capacity, require_evaluation_
 from mea_detection.data.windows import make_windows, sample
 
 GROUPED_PROTOCOL = "locked-grouped-holdout-v1"
+PILOT_RULES = ("percentile_multi_reference", "percentile_single_reference", "permutation_single_reference")
 EVALUATION_SETTINGS = ("dtype", "seeds", "window_sizes", "attacker_ratios", "reference_repeats",
                        "calibration_windows", "test_windows", "target_fpr", "bandwidth_sample_size")
 LOCK_KEYS = ("data_root", "embedding_model", "embedding_revision", "query_prefix", *EVALUATION_SETTINGS)
@@ -18,8 +19,10 @@ def protocol_name(config):
     policy = config.get("calibration_policy", "shared")
     fraction = config.get("grouped_train_fraction", .5)
     if policy != "shared":
-        return f"locked-grouped-{policy}-{int(fraction * 100)}-v1"
-    return GROUPED_PROTOCOL if fraction == .5 else "locked-grouped-holdout-80-20-v3"
+        name = f"locked-grouped-{policy}-{int(fraction * 100)}-v1"
+    else:
+        name = GROUPED_PROTOCOL if fraction == .5 else "locked-grouped-holdout-80-20-v3"
+    return f"{name}-permutation-pilot-v1" if config.get("permutation_count") else name
 
 
 def is_grouped_protocol(name):
@@ -34,6 +37,8 @@ def protocol_settings(config):
         policy = config.get("calibration_policy", "shared")
         if policy != "shared" or fraction != .5:
             selector.update(calibration_policy=policy, grouped_train_fraction=fraction)
+    if config.get("permutation_count"):
+        selector.update(permutation_count=config["permutation_count"], permutation_seed=config.get("permutation_seed", 0))
     return {**selector, **{key: config[key] for key in LOCK_KEYS}}
 
 

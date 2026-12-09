@@ -133,3 +133,23 @@ def _report(aggregates, endpoints, availability, plots, *, grouped_target=None, 
     return "\n".join(lines) + "\n"
 
 
+def _permutation_overview(endpoints, count, alpha):
+    lines = ["", "## Per-window permutation pilot", "",
+             f"The permutation rule uses {count} shuffles per window and alerts at p <= {alpha:g}.",
+             "The two single-reference rules use the same first locked reference draw and observed MMD.",
+             "The main tables above show the multi-reference percentile rule.", "",
+             "| Dataset | Method | Attack fraction | Decision rule | Seeds passing both goals | Unavailable seeds |",
+             "|---|---|---:|---|---:|---:|"]
+    groups = {}
+    for row in endpoints:
+        key = row["dataset"], row["method"], row["attacker_fraction"], row["decision_rule"]
+        groups.setdefault(key, []).append(row)
+    for (dataset, method, fraction, rule), rows in groups.items():
+        passed = sum(r["status"] == "reached" for r in rows)
+        unavailable = sum(r["status"] == "unavailable" for r in rows)
+        lines.append(f"| {dataset} | {method} | {fraction:.0%} | {rule} | {passed}/{len(rows)} | {unavailable} |")
+    lines += ["", "Per-seed FPR, TPR and mean scoring time are in `permutation_pilot_per_seed.csv`.",
+              "The smallest qualifying windows per seed are in `permutation_pilot_minimum_windows.csv`."]
+    return "\n".join(lines) + "\n"
+
+

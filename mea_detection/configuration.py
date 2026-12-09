@@ -15,6 +15,7 @@ DEFAULTS = {
     "attacker_ratios": [.01, .05, .1, .25, 1.0], "reference_repeats": 20,
     "calibration_windows": 200, "test_windows": 100, "target_fpr": .05, "bandwidth_sample_size": 2000,
     "grouped_train_fraction": .5, "calibration_policy": "shared",
+    "permutation_count": 0, "permutation_seed": 0,
     "protocol_lock": None, "split_policy": LEGACY_SPLIT, "training": {},
 }
 
@@ -72,6 +73,11 @@ def load_config(path=None, overrides=None):
     if config["split_policy"] != GROUPED_SPLIT and (config["grouped_train_fraction"] != .5
                                                    or config["calibration_policy"] != "shared"):
         raise ValueError("Experimental calibration settings require grouped-train-test")
+    for key in ("permutation_count", "permutation_seed"):
+        if type(config[key]) is not int or config[key] < 0:
+            raise ValueError(f"{key} must be a nonnegative integer")
+    if config["permutation_count"] and (config["split_policy"] != GROUPED_SPLIT or config["reference_repeats"] < 2):
+        raise ValueError("Permutation pilot requires grouped-train-test and at least two reference draws")
     from mea_detection.detection.settings import validate_training
     config["training"] = validate_training(config["training"])
     if config["split_policy"] == GROUPED_SPLIT:
@@ -83,6 +89,10 @@ def load_config(path=None, overrides=None):
         raise ValueError("Duplicate attacker_ratios")
     if type(config["target_fpr"]) not in (int, float) or not 0 < config["target_fpr"] < 1:
         raise ValueError("target_fpr must be between zero and one")
+    if config["permutation_count"] and 1 / (1 + config["permutation_count"]) > config["target_fpr"]:
+        raise ValueError("permutation_count is too small to reach target_fpr")
+    if not config["permutation_count"] and config["permutation_seed"]:
+        raise ValueError("permutation_seed requires a positive permutation_count")
     if config["dtype"] not in ("float32", "float64") or not isinstance(config["query_prefix"], str):
         raise ValueError("Invalid dtype/query_prefix")
     model_path = project_path(config["embedding_model"])

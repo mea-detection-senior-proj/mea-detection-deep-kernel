@@ -133,7 +133,10 @@ def run_locked(config):
                 size, tick = case["window_size"], time.perf_counter()
                 calibration, test = load_draws(lock_path / case["draws"])
                 print(f"Evaluating {list(methods)}: seed {seed}, window {size}", flush=True)
-                scores, cal_scores, summary, thresholds = evaluate(methods, z, calibration, test, config["target_fpr"])
+                scores, cal_scores, summary, thresholds = evaluate(
+                    methods, z, calibration, test, config["target_fpr"], seed=seed,
+                    permutation_count=lock["settings"].get("permutation_count", 0),
+                    permutation_seed=lock["settings"].get("permutation_seed", 0))
                 destination = seed_dir / f"window_{size}"
                 destination.mkdir()
                 write_csv(destination / "scores.csv", scores)

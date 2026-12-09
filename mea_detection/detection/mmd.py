@@ -16,8 +16,10 @@ class MMDDetector:
         if not self.bandwidths or any(not math.isfinite(s) or s <= 0 for s in self.bandwidths):
             raise ValueError("Bandwidths must be finite and positive")
 
+    def kernel(self, x, y):
+        return rbf_kernel(x, y, self.bandwidths)
+
     @torch.no_grad()
     def score(self, reference_pool, window, reference_indices):
         """Average the same statistic across explicit reference draws in every phase."""
-        return mean_reference_mmd(reference_pool, window, reference_indices,
-                                  lambda x, y: rbf_kernel(x, y, self.bandwidths))
+        return mean_reference_mmd(reference_pool, window, reference_indices, self.kernel)

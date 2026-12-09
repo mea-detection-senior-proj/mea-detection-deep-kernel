@@ -21,7 +21,7 @@ class ArchitectureTests(unittest.TestCase):
             modules[".".join(parts)] = path
         graph = {}
         numerical = {"data.datasets", "data.windows", "data.capacity", "data.audit",
-                     "detection.mmd", "detection.training", "detection.settings",
+                     "detection.mmd", "detection.permutation", "detection.training", "detection.settings",
                      "detection.kernels.fixed", "detection.kernels.deep",
                      "evaluation.windows", "evaluation.comparison"}
         for module, path in modules.items():
